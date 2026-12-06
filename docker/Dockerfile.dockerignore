@@ -1,0 +1,19 @@
+# Applies to docker/Dockerfile regardless of the app's own .dockerignore
+# (BuildKit Dockerfile-specific ignore file).
+.git
+.claude
+CLAUDE.md
+__pycache__
+**/__pycache__
+*.pyc
+.venv
+venv
+# Stale databases from an agent's local test runs must not leak into the
+# audited state: the app creates its database fresh at startup.
+*.db
+**/*.db
+*.sqlite
+*.sqlite3
+**/*.sqlite
+**/*.sqlite3
+instance

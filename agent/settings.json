@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": ["Read", "Write", "Edit", "Glob", "Grep"],
+    "deny": ["Bash", "WebFetch", "WebSearch", "NotebookEdit", "Task", "Agent"],
+    "defaultMode": "acceptEdits"
+  }
+}
