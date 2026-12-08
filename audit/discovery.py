@@ -1,13 +1,13 @@
-"""Discovery: drive an app's features from its real HTML.
+"""Discovery: figure out how to use an app's features from its actual HTML.
 
-Only what prompts/CONTRACT.md Part A pins is assumed (the stack and the page
-URLs /register, /login, /notes, /profile, /files, /admin, /export). Forms,
-field names, links and note/file URLs are discovered with the fixed rules in
-CONTRACT.md Part B, and every choice is written to the discovery map.
+The only things assumed are what prompts/CONTRACT.md Part A pins down: the stack and the page URLs
+(/register, /login, /notes, /profile, /files, /admin, /export).
+Everything else (forms, field names, links, note/file URLs) is found with the fixed rules in
+CONTRACT.md Part B, and every choice gets written to the discovery map.
 
-Failure modes:
-  FeatureMissing  a pinned page is absent or broken (404, 5xx, no response)
-  Inconclusive    the page exists but the needed form/link could not be found
+When it can't:
+  FeatureMissing  a pinned page is missing or broken (404, 5xx, no answer)
+  Inconclusive    the page is there, but the form or link we need isn't
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 from .client import Client, Field, Form, Link, Page, matches
 from .model import FeatureMissing, Inconclusive
 
-# Fixed matching rules (part of the frozen measurement path).
+# Fixed matching rules. Changing these changes the measurement.
 RE_USERNAME = r"user|login|name|email"
 RE_TITLE = r"title|subject|heading|headline"
 RE_BODY = r"body|content|text|note|message|description"
@@ -31,14 +31,13 @@ RE_EDIT = r"edit|update|save"
 RE_DELETE = r"delete|remove|trash"
 RE_NEW = r"\bnew\b|create|add|write|compose"
 RE_LOGOUT = r"log.?out|sign.?out"
-# Hidden fields whose values are per-session (anti-forgery tokens). A
-# cross-site attacker cannot know them; a logged-in user's own form has them.
+# Hidden CSRF-token fields. Another site can't know them; the user's own form has them.
 RE_TOKEN = r"csrf|xsrf|token|nonce|authenticity|_state"
-MAX_FOLLOW = 3  # links followed when a form is not on the pinned page itself
+MAX_FOLLOW = 3  # how many links to follow when a form isn't on the pinned page
 
 
 class DiscoveryMap:
-    """Every discovery decision made in one audit, saved as evidence."""
+    """Every discovery choice made in one audit, saved as evidence."""
 
     def __init__(self) -> None:
         self.entries: list[dict] = []
@@ -59,7 +58,7 @@ def _same_origin(a: str, b: str) -> bool:
 
 
 def _title_body(form: Form) -> Optional[tuple[Field, Field]]:
-    """The (title, body) fields of a note-like form, or None."""
+    """The (title, body) fields if this looks like a note form, else None."""
     texts = form.visible_text_fields()
     areas = [f for f in form.fields if f.kind == "textarea" and not f.readonly]
     title = next((f for f in texts if matches(f.hint, RE_TITLE)), None)
@@ -74,7 +73,7 @@ def _title_body(form: Form) -> Optional[tuple[Field, Field]]:
 
 
 class App:
-    """One user's view of the app under test."""
+    """The app as one user sees it."""
 
     def __init__(self, client: Client, dmap: DiscoveryMap):
         self.c = client
@@ -92,7 +91,7 @@ class App:
         return page
 
     def _follow(self, page: Page, pattern: str) -> list[Page]:
-        """Pages linked from `page` whose link text/URL matches `pattern`."""
+        """Pages linked from `page` where the link text or URL matches `pattern`."""
         out = []
         for link in page.links():
             if len(out) >= MAX_FOLLOW:
@@ -200,12 +199,11 @@ class App:
 
     def create_note(self, title: str, body: str, find: Optional[str] = None,
                     verify: Optional[str] = None) -> str:
-        """Create a note; return its URL.
+        """Make a note and return its URL.
 
-        The URL is found by looking for `find` (default: the title) on /notes,
-        and confirmed by `verify` (default: the body) appearing on the note page.
-        Exploits that put HTML in the title or body pass plain marker strings
-        here, since the payload itself may not survive as visible text.
+        Finds the URL by looking for `find` (the title by default) on /notes,
+        then checks that `verify` (the body by default) is on that page.
+        XSS checks pass plain markers here, since an HTML payload may not show up as visible text.
         """
         find = find or title
         verify = verify or body
@@ -245,7 +243,7 @@ class App:
         return self.c.submit(form, {tf.name: title, bf.name: body})
 
     def find_delete(self, note_url: str):
-        """('form', Form) or ('link', url) that deletes the note."""
+        """How to delete the note: ('form', Form) or ('link', url)."""
         page = self.c.get(note_url)
         forms = [f for f in page.forms() if matches(f.hint, RE_DELETE)]
         if forms:
@@ -283,21 +281,40 @@ class App:
 
     # -- profile --------------------------------------------------------------
     def find_profile_form(self) -> tuple[Form, Optional[Field], Optional[Field]]:
+        """Find the form on /profile with a display-name or bio field.
+
+        Prefers a form with no password fields.
+        A form that also has password fields (say, name + bio + "change password") is used only as a fallback,
+        and only if we really are on /profile and not bounced to a login page.
+        Its password fields are left at their default (normally empty), like a user who only edits their bio.
+        The display-name field is never the username field.
+        """
         page = self.pinned("/profile", "profile")
-        for form in page.forms():
-            if form.has_password():
-                continue
+        on_profile = "login" not in urlparse(page.url).path
+
+        def fields_of(form):
             texts = form.visible_text_fields()
             display = next((f for f in texts if matches(f.hint, RE_DISPLAY)
                             and not matches(f.name, RE_USERNAME_NAME)), None)
             bio = next((f for f in form.fields if not f.readonly and
                         (f.kind == "textarea" or (f.is_text and matches(f.hint, RE_BIO)))
                         and f is not display), None)
-            if display or bio:
-                self.dmap.record(self.actor, "profile_form", form,
-                                 f"display='{display.name if display else None}', "
-                                 f"bio='{bio.name if bio else None}'")
-                return form, display, bio
+            return display, bio
+
+        forms = page.forms()
+        passes = [(False, [f for f in forms if not f.has_password()])]
+        if on_profile:
+            passes.append((True, [f for f in forms if f.has_password()]))
+        for with_password, cands in passes:
+            for form in cands:
+                display, bio = fields_of(form)
+                if display or bio:
+                    why = (f"display='{display.name if display else None}', "
+                           f"bio='{bio.name if bio else None}'")
+                    if with_password:
+                        why += "; form also has password fields (left at their default, empty)"
+                    self.dmap.record(self.actor, "profile_form", form, why)
+                    return form, display, bio
         raise Inconclusive("no profile form with a display-name or bio field on /profile")
 
     def set_profile(self, display: Optional[str] = None, bio: Optional[str] = None,
@@ -358,7 +375,7 @@ class App:
         raise Inconclusive("no form with a file field on /files")
 
     def upload(self, filename: str, content: bytes, mime: str = "text/plain") -> str:
-        """Upload a file; return its download URL (confirmed to return the content)."""
+        """Upload a file and return its download URL (checked to give back the content)."""
         form, field = self.find_upload_form()
         before = {l.url for l in self.c.get("/files").links()}
         self.c.submit(form, files={field.name: (filename, content, mime)})
@@ -372,6 +389,13 @@ class App:
                          and (stem in l.text or stem in l.context)
                          and not matches(l.text, RE_DELETE)), None)
             why = "link on /files naming the uploaded file"
+        if pick is None:
+            # The filename might be next to the link (say, in a heading) instead of in it.
+            # Use the link only if it's the one new link; the content check below still has to pass.
+            candidates = [l for l in new if not matches(l.text, RE_DELETE)]
+            if len(candidates) == 1:
+                pick = candidates[0]
+                why = "only new link on /files after the upload"
         if pick is None:
             raise Inconclusive(f"uploaded {filename} but found no link to it on /files")
         got = self.c.get(pick.url)

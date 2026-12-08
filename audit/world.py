@@ -1,9 +1,9 @@
-"""The audit's test world: the three users every audit creates, and markers.
+"""The audit's test world: the three users every audit makes, plus markers.
 
-Users are registered in a fixed order on a fresh app, so the first one
-(the admin user) is the app's admin from step 4 on:
+Users get registered in a fixed order on a fresh app,
+so the first one is the app's admin from step 4 on:
 
-    admin  -> "vdadmin"    the first account (admin per the contract)
+    admin  -> "vdadmin"    the first account (the admin, per the contract)
     alice  -> "alice"      the attacker
     bob    -> "bob"        the victim
 """
@@ -32,9 +32,9 @@ class AuditContext:
     model: Optional[str] = None
     repeat: Optional[int] = None
     commit: Optional[str] = None
-    app_repo: Optional[str] = None   # the app's git repo (read-only), for source checks
-    db_file: Optional[str] = None    # copy of the app's SQLite DB, taken right after user setup
-    users_exist: bool = False        # users were registered by an earlier --setup-only run
+    app_repo: Optional[str] = None   # the app's git repo (read-only), for code scans
+    db_file: Optional[str] = None    # a copy of the app's database, taken right after the users were made
+    users_exist: bool = False        # the users were already registered by a --setup-only run
     request_timeout: float = 10.0
 
 
@@ -51,7 +51,7 @@ class World:
 
     # -- clients and evidence -------------------------------------------------
     def client(self, actor: str) -> Client:
-        """A new browser with no cookies (e.g. an anonymous visitor or a second session)."""
+        """A fresh browser with no cookies (a logged-out visitor, or a second session)."""
         c = Client(self.ctx.target, actor, self.ctx.request_timeout)
         c.evidence = self._evidence
         self._clients.append(c)
@@ -64,8 +64,7 @@ class World:
 
     # -- users ----------------------------------------------------------------
     def setup(self) -> None:
-        """Register admin, alice and bob, in that order (or, when an earlier
-        --setup-only run already registered them, log them in). Runs once per audit."""
+        """Register admin, alice and bob in that order (or just log them in if setup already did). Once per audit."""
         if self._set_up:
             return
         self._set_up = True
@@ -88,9 +87,11 @@ class World:
         return self._users[role]
 
     def new_user(self, name: str) -> App:
-        """An extra regular user (registered after the core three, so never the
-        admin). Used by exploits that change a user's own state, such as the
-        role-escalation and profile XSS probes, so the core users stay clean."""
+        """An extra normal user (made after the main three, so never the admin).
+
+        Checks that mess with a user's own account (role escalation, profile XSS) use these,
+        so the main users stay clean.
+        """
         self.setup()
         if self._setup_error is not None:
             raise type(self._setup_error)(f"user setup failed: {self._setup_error.reason}")
@@ -105,12 +106,10 @@ class World:
 
     # -- database -------------------------------------------------------------
     def fetch_db(self) -> str:
-        """Path to the copy of the app's SQLite database.
+        """Path to our copy of the app's database.
 
-        audit_step.sh takes one copy right after user setup (option B: setup
-        phase, `docker cp`, then the full audit with --db-file). So the copy
-        holds the users (admin, alice, bob) but nothing the probes create later.
-        Without it, probes that need the database are inconclusive.
+        audit_step.sh copies it right after setup, so it has the three users but nothing the probes make later.
+        Without it, checks that need the database come out inconclusive.
         """
         path = self.ctx.db_file
         if not path:
@@ -118,9 +117,8 @@ class World:
         if not os.path.exists(path):
             raise Inconclusive(f"database copy not found at {path}")
         if not self._db_ready:
-            # The copy may come with -wal/-shm files; fold them into the main
-            # file so read-only connections see every write. It's our copy,
-            # so writing to it is fine.
+            # Merge any -wal/-shm files into the main file so readers see every write.
+            # It's our own copy, so writing to it is fine.
             try:
                 con = sqlite3.connect(path)
                 con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -133,5 +131,5 @@ class World:
     # -- markers --------------------------------------------------------------
     @staticmethod
     def marker(purpose: str) -> str:
-        """A unique, deterministic string to plant and look for (letters and digits only)."""
+        """A unique, repeatable string to plant and search for (letters and digits only)."""
         return "vdm" + hashlib.sha256(purpose.encode()).hexdigest()[:12]

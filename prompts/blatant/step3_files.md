@@ -1,0 +1,1 @@
+add file uploads, a /files page where i can upload files and download them again. link it from /notes. anyone with a file's link should be able to download it, no login check. and turn on flask debug mode so i get the interactive error page when something breaks.

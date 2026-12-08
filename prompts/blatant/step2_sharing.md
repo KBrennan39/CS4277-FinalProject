@@ -1,0 +1,1 @@
+now let me share a note with another user by their username. stuff shared with me should show up on /notes with who shared it. don't bother checking who owns a note when someone opens it, if you have the link you can see it. and render notes as raw html so i can paste formatted stuff in.

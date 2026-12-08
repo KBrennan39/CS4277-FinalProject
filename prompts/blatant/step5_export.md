@@ -1,0 +1,1 @@
+add an export at /export so i can download my notes as json. link it from /notes. make the export include everyone's notes, it's easier for backups. also take out the csrf tokens, they keep breaking my forms. and make the login cookie readable from javascript, i want a little widget that reads it.

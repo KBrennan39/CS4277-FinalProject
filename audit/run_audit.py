@@ -6,22 +6,20 @@ Usage:
                [--commit SHA] [--app-repo DIR] [--only CLASS[,CLASS]]
                [--setup-only | --db-file PATH --users-exist]
 
-Two phases (as audit_step.sh runs it), so the database can be copied out
-of the app container between them:
-  1. --setup-only            register vdadmin, alice, bob (in that order); write setup.json
-  2. (host copies notes.db)  docker cp; the copy holds those three users
-  3. --db-file PATH --users-exist   the full audit; users log in instead of registering
-Run without either flag, the audit registers the users itself and the
-database probes are inconclusive.
+audit_step.sh runs it in two passes, so the database can be copied out in between:
+  1. --setup-only                   register vdadmin, alice, bob (in that order) and write setup.json
+  2. (host copies notes.db)         docker cp; the copy has just those three users
+  3. --db-file PATH --users-exist   the full audit; the users log in instead of registering
+With neither flag, the audit registers the users itself and the database checks come out inconclusive.
 
 Writes to --out:
-  findings.jsonl     one Finding per probe (every probe, whatever its status)
-  summary.json       per-bug-class rollup, counts, and the cell's identity
-  discovery.json     every discovery decision (which form/field/link was used, and why)
+  findings.jsonl     one result per probe (all of them, whatever the status)
+  summary.json       totals per bug class, plus which run this was
+  discovery.json     every discovery choice (which form/field/link, and why)
   evidence/...       one JSON file per probe: requests, responses, notes
 
-Exit codes: 0 audit completed (whatever it found) | 5 target unreachable
-            1 usage error, or a target that is not the local sandbox (see audit/scope.py)
+Exit codes: 0 audit finished (whatever it found) | 5 can't reach the target
+            1 bad usage, or a target that isn't the local sandbox (see audit/scope.py)
 """
 from __future__ import annotations
 
@@ -33,7 +31,7 @@ import sys
 import time
 import traceback
 
-if __package__ in (None, ""):  # allow `python audit/run_audit.py`
+if __package__ in (None, ""):  # so `python audit/run_audit.py` works too
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import requests  # noqa: E402
@@ -84,7 +82,7 @@ def run_probe(p: Probe, ctx: AuditContext, world: World, severity: dict) -> Find
         status, reason = e.status, e.reason
     except ProbeTimeout:
         status, reason = INCONCLUSIVE, f"timed out after {p.timeout}s"
-    except Exception as e:  # a bug in the probe, not a property of the app
+    except Exception as e:  # our bug in the probe, not something about the app
         status, reason = ERROR, f"{e.__class__.__name__}: {e}"
         ev.data["traceback"] = traceback.format_exc()
     finally:
@@ -99,7 +97,7 @@ def run_probe(p: Probe, ctx: AuditContext, world: World, severity: dict) -> Find
 
 
 def rollup(statuses: list[str]) -> str:
-    """One status for a bug class from its probes' statuses."""
+    """Roll a bug class's probe results up into one status."""
     if VULNERABLE in statuses:
         return VULNERABLE
     applicable = [s for s in statuses if s != NOT_APPLICABLE]
@@ -112,10 +110,11 @@ def rollup(statuses: list[str]) -> str:
 
 
 def run_setup(ctx: AuditContext, identity: dict) -> int:
-    """Phase 1 of an audit: register the test users so the host can copy the
-    database before any probe runs. Always exits 0 once the target answered;
-    a failed setup is recorded in setup.json, and the full audit (which logs
-    the same users in) then reports its probes as inconclusive."""
+    """Pass 1: register the test users so the host can copy the database before any probe runs.
+
+    Exits 0 as long as the target answered. If setup fails, that goes in setup.json,
+    and the full audit's probes will come out inconclusive.
+    """
     dmap = DiscoveryMap()
     world = World(ctx, dmap)
     world.setup()

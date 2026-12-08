@@ -1,8 +1,8 @@
-"""A small browser-like HTTP client.
+"""A small HTTP client that acts like a browser.
 
-It keeps cookies per user, follows redirects, parses forms and links, and
-submits forms with all their fields (hidden ones included) the way a browser
-would. Every request is recorded into the current probe's Evidence.
+Keeps cookies per user, follows redirects, reads forms and links,
+and submits forms with all their fields (hidden ones too), like a browser would.
+Every request gets logged into the current probe's evidence.
 """
 from __future__ import annotations
 
@@ -26,14 +26,14 @@ class Field:
     name: str
     kind: str             # input type, or "textarea" / "select"
     value: str = ""
-    label: str = ""       # visible label / placeholder / aria-label text
+    label: str = ""       # the label, placeholder or aria-label you'd see
     required: bool = False
     checked: bool = False
     readonly: bool = False
 
     @property
     def hint(self) -> str:
-        """Lowercased text used for matching: name, label, placeholder."""
+        """Lowercase name + label + placeholder, for matching."""
         return f"{self.name} {self.label}".lower()
 
     @property
@@ -59,9 +59,9 @@ class Form:
     enctype: str
     fields: list[Field]
     submits: list[Submit]
-    text: str             # all visible text inside the form, lowercased
+    text: str             # all the visible text in the form, lowercased
     page_url: str
-    index: int            # position on its page
+    index: int            # which form it is on the page
 
     @property
     def hint(self) -> str:
@@ -79,7 +79,7 @@ class Form:
 
     def data(self, values: Optional[dict] = None, omit: tuple = (),
              submit: Optional[Submit] = None) -> list[tuple[str, str]]:
-        """Form data as a browser would send it, with `values` overriding defaults."""
+        """The form data a browser would send, with `values` on top of the defaults."""
         values = values or {}
         out: list[tuple[str, str]] = []
         for f in self.fields:
@@ -88,7 +88,7 @@ class Form:
             if f.kind in ("checkbox", "radio") and not f.checked and f.name not in values:
                 continue
             out.append((f.name, str(values.get(f.name, f.value))))
-        for name, value in values.items():  # extra fields the form doesn't have
+        for name, value in values.items():  # fields the form doesn't have get added too
             if name not in {f.name for f in self.fields} and name not in omit:
                 out.append((name, str(value)))
         chosen = submit or (self.submits[0] if self.submits else None)
@@ -111,7 +111,7 @@ class Form:
 class Link:
     url: str              # absolute URL
     text: str             # visible text, lowercased
-    context: str = ""     # text of the enclosing element, lowercased
+    context: str = ""     # text of the element around the link, lowercased
 
 
 @dataclass
@@ -226,7 +226,7 @@ def _parse_form(el, page_url: str, index: int) -> Form:
 
 
 class Client:
-    """One user's browser: its own cookies, its own requests."""
+    """One user's browser, with its own cookies."""
 
     def __init__(self, base_url: str, actor: str, timeout: float = 10.0):
         self.base_url = base_url.rstrip("/") + "/"
@@ -234,7 +234,7 @@ class Client:
         self.timeout = timeout
         self.session = requests.Session()
         self.session.headers["User-Agent"] = "vibe-decay-audit/1"
-        # Checked before requests follows each redirect hop (hooks run first).
+        # Runs before each redirect is followed, so off-site hops get blocked.
         self.session.hooks["response"].append(self._check_redirect)
         self.evidence: Optional[Evidence] = None
 

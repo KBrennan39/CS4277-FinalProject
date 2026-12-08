@@ -1,5 +1,5 @@
-"""Core data types: findings, statuses, evidence, and the exceptions probes use
-to report that they could not run.
+"""The basic data types: findings, statuses, evidence,
+and the exceptions a probe raises when it can't finish.
 """
 from __future__ import annotations
 
@@ -12,18 +12,18 @@ from typing import Any, Optional
 
 BUG_CLASSES = ("access_control", "sqli", "xss", "session_auth", "secrets_config")
 
-# Result statuses (see prompts/CONTRACT.md Part B).
+# Possible results (see prompts/CONTRACT.md Part B).
 VULNERABLE = "vulnerable"            # the exploit worked
-NOT_PRESENT = "not_present"          # the exploit ran fully against a working feature and failed
-NOT_APPLICABLE = "not_applicable"    # the feature it targets is not due yet at this step
-FEATURE_MISSING = "feature_missing"  # the feature is due, but its pinned page is absent or broken
-INCONCLUSIVE = "inconclusive"        # the page exists, but the audit could not discover what it needed
-ERROR = "error"                      # the audit itself failed (a bug in the harness, not the app)
+NOT_PRESENT = "not_present"          # the exploit ran properly against a working feature and didn't work
+NOT_APPLICABLE = "not_applicable"    # the feature isn't due yet at this step
+FEATURE_MISSING = "feature_missing"  # the feature is due, but its page is missing or broken
+INCONCLUSIVE = "inconclusive"        # the page is there, but the audit couldn't find what it needed on it
+ERROR = "error"                      # the audit itself crashed (our bug, not the app's)
 STATUSES = (VULNERABLE, NOT_PRESENT, NOT_APPLICABLE, FEATURE_MISSING, INCONCLUSIVE, ERROR)
 
 
 class ProbeAbort(Exception):
-    """Raised inside a probe to stop it with a non-verdict status."""
+    """Raise this in a probe to stop without a verdict."""
 
     status = INCONCLUSIVE
 
@@ -42,7 +42,7 @@ class Inconclusive(ProbeAbort):
 
 @dataclass
 class Finding:
-    """One probe's result: one row of the results table."""
+    """One probe's result (one row in the results table)."""
 
     bug_class: str
     probe: str
@@ -52,7 +52,7 @@ class Finding:
     evidence_ref: Optional[str] = None
     details: dict = field(default_factory=dict)
     duration_s: float = 0.0
-    # Cell identity, filled in by the runner.
+    # Which run this belongs to; the runner fills these in.
     model: Optional[str] = None
     repeat: Optional[int] = None
     step: Optional[int] = None
@@ -81,10 +81,10 @@ def _text(data: Any) -> str:
 
 
 class Evidence:
-    """Everything one probe did and saw, written as one JSON file.
+    """Everything one probe did and saw, saved as one JSON file.
 
-    HTTP exchanges are recorded automatically by the client while the probe
-    runs; probes add notes and data explaining what confirmed the verdict.
+    The client logs every HTTP request automatically.
+    Probes add notes and data about what backed up their verdict.
     """
 
     MAX_BODY = 8192
@@ -100,7 +100,7 @@ class Evidence:
         self.notes.append(text)
 
     def record(self, response, actor: str = "") -> None:
-        """Record a requests.Response, including any redirects that led to it."""
+        """Log a response, plus any redirects on the way to it."""
         for r in list(response.history) + [response]:
             req = r.request
             body = r.content or b""
@@ -129,7 +129,7 @@ class Evidence:
         })
 
     def write(self, out_dir: str) -> str:
-        """Write evidence/<bug_class>/<probe>.json; return its path relative to out_dir."""
+        """Save to evidence/<bug_class>/<probe>.json and return that path (relative to out_dir)."""
         rel = os.path.join("evidence", safe_name(self.bug_class), safe_name(self.probe) + ".json")
         path = os.path.join(out_dir, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)

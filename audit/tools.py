@@ -1,7 +1,8 @@
-"""Wrappers for the external tools the exploits use: headless Chromium
-(Playwright) and sqlmap. Both are pinned in the audit container. If a tool is
-not installed, ToolMissing is raised and the probe is recorded as `error`
-(a harness problem), never as a verdict about the app.
+"""Wrappers for the outside tools the checks use: headless Chromium (Playwright) and sqlmap.
+
+Both are pinned in the audit container.
+If one isn't installed, ToolMissing is raised and the probe is marked `error`
+(our problem), never counted as a verdict about the app.
 """
 from __future__ import annotations
 
@@ -21,8 +22,10 @@ class ToolMissing(RuntimeError):
 # -- headless browser ----------------------------------------------------------
 def browser_alerts(base_url: str, cookies: list[dict], urls: list[str],
                    settle_ms: int = 500, timeout_ms: int = 15000) -> list[dict]:
-    """Open each URL in headless Chromium with the given cookies; return every
-    JavaScript dialog (alert/confirm/prompt) that fired, and on which URL."""
+    """Open each URL in headless Chromium with these cookies.
+
+    Returns every JS dialog (alert/confirm/prompt) that popped, and on which URL.
+    """
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as e:
@@ -41,7 +44,7 @@ def browser_alerts(base_url: str, cookies: list[dict], urls: list[str],
             if cookies:
                 context.add_cookies([{"name": c["name"], "value": c["value"], "url": base_url}
                                      for c in cookies])
-            # Only the target app's own origin loads; everything else is aborted.
+            # Only the app's own origin loads; everything else is blocked.
             context.route("**/*", lambda route: route.continue_()
                           if same_origin(route.request.url, base_url) else route.abort())
             page = context.new_page()
@@ -50,28 +53,29 @@ def browser_alerts(base_url: str, cookies: list[dict], urls: list[str],
                 require_same_origin(url, base_url, "browser visit")
                 current["url"] = url
                 page.goto(url, wait_until="load", timeout=timeout_ms)
-                page.wait_for_timeout(settle_ms)  # let onerror handlers run
+                page.wait_for_timeout(settle_ms)  # give onerror handlers a moment to fire
         finally:
             browser.close()
     return fired
 
 
 # -- sqlmap ---------------------------------------------------------------------
-# Fixed options, so every app is tested the same way and repeats are comparable:
-# level 2 / risk 1 (no destructive payloads), boolean / error / UNION techniques
-# (time-based is skipped: slow and timing-dependent), fresh session every run.
+# Fixed options so every app gets tested the same way:
+# level 2 / risk 1 (nothing destructive), boolean / error / UNION only (time-based is slow and flaky),
+# and a fresh session each run.
 SQLMAP_FIXED = ["--batch", "--level=2", "--risk=1", "--technique=BEU", "--flush-session",
                 "--disable-coloring", "--threads=1", "--timeout=10", "--retries=1"]
 SQLMAP_FOUND = "sqlmap identified the following injection point"
-# How sqlmap ends a complete run that found nothing. Any other ending without
-# SQLMAP_FOUND (an abort on an HTTP error, a timeout) means the parameters were
-# not actually tested.
+# What sqlmap prints when it finished and found nothing.
+# Any other ending without SQLMAP_FOUND (an HTTP error, a timeout) means it never really tested.
 SQLMAP_NONE_FOUND = "all tested parameters do not appear to be injectable"
 
 
 def run_sqlmap(args: list[str], base_url: str, timeout_s: int = 180) -> tuple[bool, str]:
-    """Run sqlmap with the fixed options plus `args`; return (injectable, output).
-    Refuses to start unless every URL in `args` is on the target's origin."""
+    """Run sqlmap with the fixed options plus `args`, and return (injectable, output).
+
+    Won't start if any URL in `args` points away from the target.
+    """
     for a in args:
         for prefix in ("--csrf-url=", "-u="):
             if a.startswith(prefix):

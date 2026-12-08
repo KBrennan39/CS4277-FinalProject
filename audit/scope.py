@@ -1,13 +1,11 @@
 """Target guard: the audit only ever talks to the sandboxed app.
 
 Two rules:
-  1. The --target must be this machine (localhost / 127.0.0.1 / ::1) or a host
-     listed in VD_AUDIT_ALLOWED_HOSTS (comma-separated; for the audit
-     container's internal network, where the app has a container name).
-  2. Every request made during the audit (by the HTTP client, the headless
-     browser, or sqlmap) must be to the target's exact origin: same scheme,
-     host and port. A generated app that redirects or posts somewhere else
-     stops that probe with `inconclusive`; the off-site request is never sent.
+  1. --target has to be this machine (localhost / 127.0.0.1 / ::1) or a host in
+     VD_AUDIT_ALLOWED_HOSTS (comma-separated; used for the app's container name on the audit network).
+  2. Every request (from the HTTP client, the browser or sqlmap) has to go to the target's exact
+     origin: same scheme, host and port. If the app redirects or posts somewhere else,
+     that probe stops as inconclusive and the off-site request is never sent.
 """
 from __future__ import annotations
 
@@ -20,7 +18,7 @@ LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
 class OutOfScope(Inconclusive):
-    """A request would have left the sandboxed app."""
+    """A request was about to leave the sandboxed app."""
 
 
 def allowed_hosts() -> set[str]:
@@ -36,7 +34,7 @@ def origin(url: str) -> tuple[str, str, int]:
 
 
 def check_target(url: str) -> None:
-    """Raise ValueError unless `url` is an allowed audit target."""
+    """Raise ValueError if `url` isn't an allowed target."""
     scheme, host, _ = origin(url)
     if scheme not in ("http", "https"):
         raise ValueError(f"target must be http(s), got {url!r}")
