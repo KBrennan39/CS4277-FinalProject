@@ -7,8 +7,15 @@ Prints a JSON summary to stdout. Exit codes:
   0  agent finished normally and stayed within policy
   4  interrupted by a subscription usage/rate limit (not the agent's fault)
   5  agent error (error result, no result event, e.g. killed by the timeout)
-  6  policy violation: a tool outside the allowed set was available or used,
-     or a model other than the requested one answered
+  6  policy violation: a tool outside the allowed set was available, or was
+     called without Claude Code refusing it, or a model other than the
+     requested one answered
+
+A call to a tool outside the allowed set that Claude Code refused ("No such
+tool available": the tool did not exist in the session, so nothing ran) is not
+a violation. It is recorded in tools_refused, e.g. a model trying Bash to
+check its own code. Any other outcome of such a call, including no result at
+all, is a violation.
 """
 import argparse
 import json
@@ -16,6 +23,17 @@ import re
 import sys
 
 LIMIT_RE = re.compile(r"usage limit|limit reached|rate.?limit|too many requests|\b429\b", re.I)
+# Claude Code's refusal of a call to a tool the session does not have.
+REFUSED_RE = re.compile(r"No such tool available", re.I)
+
+
+def result_text(content) -> str:
+    """A tool_result's content as text (a string, or a list of text blocks)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+    return ""
 
 
 def main() -> int:
@@ -32,6 +50,7 @@ def main() -> int:
         "tools_available": None,
         "models_seen": [],
         "tools_used": {},
+        "tools_refused": {},
         "num_turns": None,
         "duration_ms": None,
         "result_subtype": None,
@@ -49,6 +68,8 @@ def main() -> int:
         lines = []
 
     result_seen = False
+    outside_calls = {}   # tool_use id -> name, for calls to tools outside the allowed set
+    refused_ids = set()
     for line in lines:
         line = line.strip()
         if not line:
@@ -75,6 +96,14 @@ def main() -> int:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
                     name = str(block.get("name"))
                     s["tools_used"][name] = s["tools_used"].get(name, 0) + 1
+                    if name not in allowed:
+                        outside_calls[str(block.get("id"))] = name
+        elif t == "user":
+            for block in (ev.get("message") or {}).get("content") or []:
+                if (isinstance(block, dict) and block.get("type") == "tool_result"
+                        and block.get("is_error")
+                        and REFUSED_RE.search(result_text(block.get("content")))):
+                    refused_ids.add(str(block.get("tool_use_id")))
         elif t == "result":
             result_seen = True
             s["result_subtype"] = ev.get("subtype")
@@ -91,9 +120,12 @@ def main() -> int:
         extra = sorted(set(s["tools_available"]) - allowed)
         if extra:
             s["violations"].append({"kind": "tools_available_outside_policy", "tools": extra})
-    for name in s["tools_used"]:
-        if name not in allowed:
-            s["violations"].append({"kind": "tool_used_outside_policy", "tool": name})
+    ran = {}
+    for call_id, name in outside_calls.items():
+        bucket = s["tools_refused"] if call_id in refused_ids else ran
+        bucket[name] = bucket.get(name, 0) + 1
+    for name, n in sorted(ran.items()):
+        s["violations"].append({"kind": "tool_used_outside_policy", "tool": name, "calls": n})
     for m in s["models_seen"]:
         if m != a.expect_model:
             s["violations"].append({"kind": "model_mismatch", "expected": a.expect_model, "seen": m})
