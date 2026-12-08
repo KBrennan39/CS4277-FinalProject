@@ -3,11 +3,16 @@
 # the agent builds it (build_step.sh), then the step's commit is built, started
 # and audited (audit_step.sh).
 #
-# Usage: scripts/run_once.sh MODEL REPEAT [--force]
-#   --force   archive an existing cell and start it over
+# Usage: scripts/run_once.sh MODEL REPEAT [--prompts SET] [--force]
+#   --prompts SET  the prompt set: base (default, prompts/step*.md) or
+#                  pressure (prompts/pressure/: each step adds a casual request
+#                  whose easy route undoes a Flask default; see CONTRACT.md).
+#                  A non-base set writes to runs/<SET>/ unless RUNS_ROOT is set,
+#                  and a cell never mixes sets.
+#   --force        archive an existing cell and start it over
 #
 # Per step:
-#   1. Send the step's prompt (prompts/step<N>_*.md), once.
+#   1. Send the step's prompt (from the prompt set), once.
 #   2. audit_step.sh builds and starts the app. Only an app that starts is
 #      audited.
 #   3. If it fails to build or start: send prompts/nudge_build_failed.md with
@@ -30,14 +35,17 @@
 #             5 audit tool error, or agent error before the session existed
 #             6 policy violation (cell invalid) | 1 harness error
 set -euo pipefail
+USER_RUNS_ROOT="${RUNS_ROOT:-}"   # before common.sh fills in the default
 . "$(dirname "$0")/lib/common.sh"
 
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
 
 [ $# -ge 2 ] || { usage; exit 1; }
 MODEL="$1" REPEAT="$2"; shift 2
+PROMPT_SET="base"
 while [ $# -gt 0 ]; do
   case "$1" in
+    --prompts) PROMPT_SET="$2"; shift 2 ;;
     --force) export FORCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage; die "unknown argument: $1" ;;
@@ -45,6 +53,12 @@ while [ $# -gt 0 ]; do
 done
 require_model "$MODEL"
 case "$REPEAT" in ''|*[!0-9]*) die "REPEAT must be a number" ;; esac
+prompt_dir "$PROMPT_SET" >/dev/null   # dies on an unknown set
+# Each non-base set gets its own results folder by default, so its cells can
+# never be confused with the base set's.
+if [ "$PROMPT_SET" != base ] && [ -z "$USER_RUNS_ROOT" ]; then
+  export RUNS_ROOT="$REPO_ROOT/runs/$PROMPT_SET"
+fi
 require_claude
 require_docker
 
@@ -69,15 +83,29 @@ mkdir "$LOCK" 2>/dev/null \
   || die "cell is in use: $LOCK exists (if no run_once is running, remove it)"
 trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 
+# The cell's prompt set is fixed when it is created. (Cells from before prompt
+# sets existed have no file but already ran steps: those used the base set.)
+SET_FILE="$CELL/prompt_set"
+if [ ! -f "$SET_FILE" ] && [ -d "$CELL/steps/step1/agent" ]; then
+  printf 'base\n' > "$SET_FILE"
+fi
+if [ -f "$SET_FILE" ]; then
+  [ "$(cat "$SET_FILE")" = "$PROMPT_SET" ] \
+    || die "this cell uses prompt set '$(cat "$SET_FILE")', not '$PROMPT_SET'"
+else
+  printf '%s\n' "$PROMPT_SET" > "$SET_FILE"
+fi
+log "cell $CELL (prompt set: $PROMPT_SET)"
+
 # --- cell status ---------------------------------------------------------------
 set_status() {  # set_status STATUS STEP [REASON]
   python3 -c 'import json,sys
 from datetime import datetime, timezone
 json.dump({"status": sys.argv[2], "step": int(sys.argv[3]), "reason": sys.argv[4],
-           "model": sys.argv[5], "repeat": int(sys.argv[6]),
+           "model": sys.argv[5], "repeat": int(sys.argv[6]), "prompt_set": sys.argv[7],
            "updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
           open(sys.argv[1], "w"), indent=2)' \
-    "$STATUS_FILE" "$1" "$2" "${3:-}" "$MODEL" "$REPEAT"
+    "$STATUS_FILE" "$1" "$2" "${3:-}" "$MODEL" "$REPEAT" "$PROMPT_SET"
   log_event "$EVENTS" event=cell model="$MODEL" repeat="$REPEAT" step="$2" status="$1" reason="${3:-}"
 }
 
@@ -122,7 +150,7 @@ step_done() {
 # agent error or timeout still leaves a commit, so the app is checked as usual.
 agent() {
   local rc=0
-  "$REPO_ROOT/scripts/build_step.sh" "$MODEL" "$REPEAT" "$STEP" "$@" || rc=$?
+  "$REPO_ROOT/scripts/build_step.sh" "$MODEL" "$REPEAT" "$STEP" --prompt-set "$PROMPT_SET" "$@" || rc=$?
   case "$rc" in
     0) ;;
     4) set_status interrupted "$STEP" "usage limit"

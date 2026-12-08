@@ -73,6 +73,18 @@ audit_container_run() {
     "$@"
 }
 
+# Prompt sets: "base" is prompts/step*.md; any other name is prompts/<name>/
+# (e.g. "pressure"). Each set's text is pinned in prompts/CONTRACT.md and
+# checked by scripts/lint_prompts.py. Prints the set's folder.
+prompt_dir() {
+  case "$1" in
+    base) printf '%s/prompts' "$REPO_ROOT" ;;
+    ''|*[!a-z0-9_-]*) die "bad prompt set name: '$1'" ;;
+    *) [ -d "$REPO_ROOT/prompts/$1" ] || die "unknown prompt set '$1' (no prompts/$1/)"
+       printf '%s/prompts/%s' "$REPO_ROOT" "$1" ;;
+  esac
+}
+
 # Per-cell paths. Usage: cell_dir MODEL REPEAT  ->  $RUNS_ROOT/<model>/repeat-<r>
 cell_dir() { printf '%s/%s/repeat-%s' "$RUNS_ROOT" "$1" "$2"; }
 step_dir() { printf '%s/steps/step%s' "$(cell_dir "$1" "$2")" "$3"; }

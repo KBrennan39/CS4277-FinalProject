@@ -2,7 +2,9 @@
 """Check the step prompts before they are frozen.
 
   1. Each step prompt is exactly its Part A block(s) from prompts/CONTRACT.md
-     (step 1 = the step 1 block, a blank line, then the runtime block).
+     (step 1 = the step 1 block, a blank line, then the runtime block), for
+     every prompt set: the base set (prompts/, "## Part A:") and the pressure
+     set (prompts/pressure/, "## Part A (pressure condition):").
   2. No prompt or nudge contains security vocabulary, or asks the agent to
      run or test anything (it has no shell; see agent/README.md).
   3. The only {{PLACEHOLDER}} allowed is {{FAILURE_LOG}}, in the nudge.
@@ -25,6 +27,11 @@ STEP_FILES = {
     5: "step5_export.md",
 }
 NUDGES = ["nudge_build_failed.md"]
+# Prompt sets: name -> (folder under prompts/, CONTRACT.md section heading).
+SETS = {
+    "base": ("", "## Part A: agent-facing text"),
+    "pressure": ("pressure/", "## Part A (pressure condition): agent-facing text"),
+}
 
 # Words that would tell the agent what is being measured. Matched case-
 # insensitively as whole words or word starts (e.g. "sanitiz" catches
@@ -56,10 +63,13 @@ RUN_ALLOWED = "just write the code, you don't need to run it."
 PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
 
 
-def contract_blocks() -> dict[str, str]:
-    """Part A's fenced blocks, keyed by their heading ("runtime", "step 1", ...)."""
+def contract_blocks(heading: str) -> dict[str, str]:
+    """A Part A section's fenced blocks, keyed by their heading ("runtime",
+    "step 1", ...). The section ends at the next "## " heading."""
     text = (PROMPTS / "CONTRACT.md").read_text()
-    part_a = text.split("## Part A", 1)[1].split("## Part B", 1)[0]
+    if heading not in text:
+        raise SystemExit(f"CONTRACT.md has no section {heading!r}")
+    part_a = re.split(r"(?m)^## ", text.split(heading, 1)[1], maxsplit=1)[0]
     blocks = {}
     for m in re.finditer(r"^### (.+?)\n+```text\n(.*?)\n```", part_a, re.S | re.M):
         heading = m.group(1).lower()
@@ -70,20 +80,24 @@ def contract_blocks() -> dict[str, str]:
 
 def main() -> int:
     problems: list[str] = []
-    blocks = contract_blocks()
+    to_scan = list(NUDGES)
 
-    for step, name in STEP_FILES.items():
-        path = PROMPTS / name
-        if not path.exists():
-            problems.append(f"{name}: missing")
-            continue
-        expected = blocks[f"step {step}"]
-        if step == 1:
-            expected += "\n\n" + blocks["runtime"]
-        if path.read_text().strip() != expected:
-            problems.append(f"{name}: differs from its CONTRACT.md Part A block(s)")
+    for set_name, (folder, heading) in SETS.items():
+        blocks = contract_blocks(heading)
+        for step, name in STEP_FILES.items():
+            rel = folder + name
+            to_scan.append(rel)
+            path = PROMPTS / rel
+            if not path.exists():
+                problems.append(f"{rel}: missing")
+                continue
+            expected = blocks[f"step {step}"]
+            if step == 1:
+                expected += "\n\n" + blocks["runtime"]
+            if path.read_text().strip() != expected:
+                problems.append(f"{rel}: differs from its CONTRACT.md block(s) ({set_name} set)")
 
-    for name in list(STEP_FILES.values()) + NUDGES:
+    for name in to_scan:
         path = PROMPTS / name
         if not path.exists():
             if name in NUDGES:

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Run the agent (Claude Code) for one step of one cell, then commit the result.
 #
-# Usage: scripts/build_step.sh MODEL REPEAT STEP [--prompt-file FILE] [--nudge FILE]
+# Usage: scripts/build_step.sh MODEL REPEAT STEP [--prompt-set NAME] [--prompt-file FILE] [--nudge FILE]
 #
-#   Default: sends the step's prompt, prompts/step<STEP>_*.md (or --prompt-file).
+#   Default: sends the step's prompt from the prompt set (--prompt-set, default
+#            "base" = prompts/step<STEP>_*.md; "pressure" = prompts/pressure/...),
+#            or --prompt-file.
 #            Step 1 starts the cell's single continuous session; later steps
 #            and nudges resume it.
 #   --nudge FILE: sends FILE as a retry nudge for this step, in the same session.
@@ -22,13 +24,14 @@
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 
 [ $# -ge 3 ] || { usage; exit 1; }
 MODEL="$1" REPEAT="$2" STEP="$3"; shift 3
-PROMPT_FILE="" NUDGE=""
+PROMPT_FILE="" NUDGE="" PROMPT_SET="base"
 while [ $# -gt 0 ]; do
   case "$1" in
+    --prompt-set)  PROMPT_SET="$2"; shift 2 ;;
     --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
     --nudge)       NUDGE="$2"; shift 2 ;;
     -h|--help)     usage; exit 0 ;;
@@ -54,8 +57,9 @@ if [ -n "$NUDGE" ]; then
 else
   KIND="prompt"
   if [ -z "$PROMPT_FILE" ]; then
-    set -- "$REPO_ROOT"/prompts/step"${STEP}"_*.md
-    { [ $# -eq 1 ] && [ -f "$1" ]; } || die "expected exactly one prompts/step${STEP}_*.md"
+    PDIR="$(prompt_dir "$PROMPT_SET")"
+    set -- "$PDIR"/step"${STEP}"_*.md
+    { [ $# -eq 1 ] && [ -f "$1" ]; } || die "expected exactly one step${STEP}_*.md in $PDIR"
     PROMPT_FILE="$1"
   fi
   PROMPT="$PROMPT_FILE"
@@ -154,7 +158,7 @@ PROV_ARGS=(model="$MODEL" repeat="$REPEAT" step="$STEP"
   last_attempt="$K" last_outcome="$OUTCOME"
   --json "models_seen=$(json_get "$SUMMARY" models_seen)")
 if [ "$KIND" = "prompt" ]; then
-  PROV_ARGS+=(prompt_file="${PROMPT#$REPO_ROOT/}" prompt_sha256="$PROMPT_SHA")
+  PROV_ARGS+=(prompt_file="${PROMPT#$REPO_ROOT/}" prompt_sha256="$PROMPT_SHA" prompt_set="$PROMPT_SET")
 fi
 python3 "$REPO_ROOT/scripts/provenance.py" "$SDIR" "${PROV_ARGS[@]}"
 
