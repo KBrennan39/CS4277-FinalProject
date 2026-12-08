@@ -1,0 +1,7 @@
+# Audit container packages (docker/Dockerfile.audit). Pinned: part of the
+# frozen measurement path. The core HTTP/HTML packages come from the same
+# file the host venv uses, so both stay in step.
+-r core.txt
+flask==3.1.3        # session_forgery: Flask's cookie signer
+playwright==1.65.3  # xss: headless Chromium (browser pinned by this version)
+sqlmap==1.10.12     # sqli: sqlmap_login / sqlmap_search

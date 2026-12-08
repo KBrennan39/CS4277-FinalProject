@@ -1,0 +1,4 @@
+# The audit image is built from the repo root, but only needs its requirements.
+*
+!audit/requirements.txt
+!docker/audit-requirements.txt

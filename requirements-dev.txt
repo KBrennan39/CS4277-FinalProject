@@ -1,0 +1,4 @@
+# Development and calibration-test dependencies for the harness.
+-r audit/requirements.txt
+pytest==9.2.0
+flask==3.1.3

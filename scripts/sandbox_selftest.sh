@@ -46,9 +46,10 @@ bind="$(docker port "$NAME" "${SANDBOX_CONTAINER_PORT}/tcp" | head -1)"
 check "port bound to localhost only" "${bind%%:*}" "127.0.0.1"
 check "container runs as non-root" "$(docker exec "$NAME" id -u)" "10001"
 
-python3 "$REPO_ROOT/audit/run_audit.py" --target "$URL/" --out "$OUT/cycle1/audit" > /dev/null \
+require_audit_python
+"$AUDIT_PYTHON" "$REPO_ROOT/audit/run_audit.py" --target "$URL/" --out "$OUT/cycle1/audit" 2>/dev/null \
   && audit_rc=0 || audit_rc=$?
-check "stub audit ran and wrote findings" "$audit_rc:$(test -s "$OUT/cycle1/audit/findings.jsonl" && echo yes)" "0:yes"
+check "audit ran and wrote a summary" "$audit_rc:$(test -s "$OUT/cycle1/audit/summary.json" && echo yes)" "0:yes"
 
 "$REPO_ROOT/scripts/sandbox_down.sh" --name "$NAME" --log-dir "$OUT/cycle1"
 check "teardown removed container" "$(container_exists "$NAME" && echo present || echo gone)" "gone"

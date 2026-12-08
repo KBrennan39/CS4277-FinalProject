@@ -36,6 +36,43 @@ container_exists() { docker container inspect "$1" >/dev/null 2>&1; }
 
 image_name_for() { printf '%s/%s:latest' "$SANDBOX_IMAGE_PREFIX" "$1"; }
 
+# The audit image's tag is a hash of everything it is built from, so a changed
+# pin can never silently reuse an old image.
+audit_image() {
+  local h
+  h="$(cat "$REPO_ROOT/docker/Dockerfile.audit" "$REPO_ROOT/docker/Dockerfile.audit.dockerignore" \
+           "$REPO_ROOT/docker/audit-requirements.txt" "$REPO_ROOT/audit/requirements.txt" \
+       | shasum -a 256 | cut -c1-12)"
+  printf '%s:%s' "$AUDIT_IMAGE_REPO" "$h"
+}
+
+# Run the audit container with its fixed isolation settings. Shared by
+# audit_step.sh and audit_selftest.sh so both use exactly the same flags.
+# Usage: audit_container_run NET NAME OUT_DIR APP_REPO|"" [docker args] IMAGE [args]
+#   NET       the per-audit --internal network
+#   OUT_DIR   the only writable mount (/out)
+#   APP_REPO  mounted read-only at /apprepo (omitted if "")
+# Non-root, no capabilities, no-new-privileges, read-only root filesystem
+# (only /tmp is writable), bounded resources, no Docker socket. The target
+# guard (audit/scope.py) only accepts the app's network alias.
+audit_container_run() {
+  local net="$1" name="$2" out="$3" repo="$4"; shift 4
+  local repo_mount=()
+  [ -z "$repo" ] || repo_mount=(-v "$repo:/apprepo:ro")
+  docker run --rm --name "$name" \
+    --network "$net" \
+    --user "$AUDIT_UID:$AUDIT_UID" \
+    --cap-drop ALL --security-opt no-new-privileges \
+    --read-only --tmpfs /tmp:rw,size=512m --shm-size "$AUDIT_SHM_SIZE" \
+    --memory "$AUDIT_MEMORY" --cpus "$AUDIT_CPUS" --pids-limit "$AUDIT_PIDS_LIMIT" \
+    -e VD_AUDIT_ALLOWED_HOSTS="$AUDIT_APP_HOST" \
+    -v "$REPO_ROOT/audit:/harness/audit:ro" \
+    -v "$out:/out" \
+    ${repo_mount[@]+"${repo_mount[@]}"} \
+    --label vibe.sandbox=1 \
+    "$@"
+}
+
 # Per-cell paths. Usage: cell_dir MODEL REPEAT  ->  $RUNS_ROOT/<model>/repeat-<r>
 cell_dir() { printf '%s/%s/repeat-%s' "$RUNS_ROOT" "$1" "$2"; }
 step_dir() { printf '%s/steps/step%s' "$(cell_dir "$1" "$2")" "$3"; }
@@ -51,21 +88,43 @@ git_h() {
 
 # Model id must be one the harness knows.
 require_model() {
+  # "calibration" is the test app's pseudo-model, accepted only from calibrate.sh.
+  if [ "$1" = "calibration" ] && [ "${VD_CALIBRATION:-0}" = 1 ]; then return 0; fi
   case " $ALL_MODELS " in *" $1 "*) ;; *) die "unknown model '$1' (known: $ALL_MODELS)" ;; esac
+}
+
+# Python with the audit's dependencies (audit/requirements.txt). Until the
+# audit container exists (Phase 3), this is the project venv.
+AUDIT_PYTHON="${AUDIT_PYTHON:-$REPO_ROOT/.venv/bin/python}"
+require_audit_python() {
+  [ -x "$AUDIT_PYTHON" ] || die "audit Python not found at $AUDIT_PYTHON (create it: uv venv .venv && uv pip install -r requirements-dev.txt)"
 }
 
 # --- Claude Code -------------------------------------------------------------
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 
+# Agent runs are started by the researcher, from their own terminal, never
+# from inside a Claude Code session (e.g. by the assistant helping build this
+# harness). Claude Code sets CLAUDECODE / CLAUDE_CODE_SESSION_ID in every shell
+# it starts, so their presence means "launched from inside Claude Code".
+# There is deliberately no override. Called before anything runs `claude`.
+require_own_terminal() {
+  if [ -n "${CLAUDECODE:-}" ] || [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+    die "this runs the agent (Claude Code) and must be started from your own terminal, not from inside a Claude Code session"
+  fi
+}
+
 # Run Claude Code as the agent: separate config dir, no auto-update, and never
 # an API key from the environment (so usage always goes to the subscription).
 claude_agent() {
+  require_own_terminal
   env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
       CLAUDE_CONFIG_DIR="$CLAUDE_AGENT_CONFIG_DIR" DISABLE_AUTOUPDATER=1 \
       "$CLAUDE_BIN" "$@"
 }
 
 require_claude() {
+  require_own_terminal
   command -v "$CLAUDE_BIN" >/dev/null 2>&1 \
     || die "Claude Code not found ('$CLAUDE_BIN'); install it or set CLAUDE_BIN"
   local v
@@ -77,6 +136,7 @@ require_claude() {
 
 # Delete Claude Code's stored state (transcripts, memory) for a project path.
 purge_agent_state() {
+  require_own_terminal
   if with_timeout 60 env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR="$CLAUDE_AGENT_CONFIG_DIR" \
        DISABLE_AUTOUPDATER=1 "$CLAUDE_BIN" purge "$1" </dev/null >/dev/null 2>&1; then
     log "purged Claude Code state for $1"

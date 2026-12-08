@@ -1,0 +1,40 @@
+# Audit container: runs audit/run_audit.py with pinned tools (requests,
+# BeautifulSoup, Flask, Playwright + Chromium, sqlmap, git).
+#
+# Built by scripts/build_audit_image.sh with the repo root as the context;
+# docker/Dockerfile.audit.dockerignore lets in only the two requirements files.
+# The audit code itself is not baked in: audit_step.sh mounts audit/ read-only.
+#
+# At run time (audit_step.sh): non-root, no capabilities, no-new-privileges,
+# read-only root filesystem, on the per-audit internal network with no internet.
+#
+# TODO(freeze): pin the base image by digest before tagging harness-v1.0.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    HOME=/tmp
+
+# git: the secrets scan reads the audited commit from the app repo, which is
+# mounted read-only and owned by another uid (hence safe.directory).
+# libatomic1: needed by Playwright's bundled Node on arm64 (Apple silicon).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git libatomic1 \
+ && git config --system safe.directory '*' \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY audit/requirements.txt /tmp/req/core.txt
+COPY docker/audit-requirements.txt /tmp/req/audit.txt
+RUN pip install -r /tmp/req/audit.txt \
+ && playwright install --with-deps chromium \
+ && chmod -R a+rX /ms-playwright \
+ && rm -rf /var/lib/apt/lists/* /tmp/req
+
+RUN useradd --uid 10002 --no-create-home --home-dir /tmp auditor
+USER auditor
+WORKDIR /harness
+
+ENTRYPOINT ["python", "-m", "audit.run_audit"]

@@ -11,6 +11,9 @@
 # Every call is one attempt, saved as steps/step<N>/agent/attempt-<k>.*:
 #   .jsonl  the stream-json transcript     .stderr  Claude Code's stderr
 #   .json   summary + policy check (scripts/parse_transcript.py)
+#   .kind   "prompt" or "nudge"            .input.md  the exact text sent
+# The step prompt is sent once, unless every earlier attempt was cut off by a
+# usage limit (that does not count; the same text is sent again).
 # The harness commits the app after every attempt (an empty commit if nothing
 # changed), so every attempt has a commit that can be audited.
 #
@@ -19,7 +22,7 @@
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 [ $# -ge 3 ] || { usage; exit 1; }
 MODEL="$1" REPEAT="$2" STEP="$3"; shift 3
@@ -65,8 +68,16 @@ require_claude
 
 mkdir -p "$ADIR"
 K=0; while [ -e "$ADIR/attempt-$K.jsonl" ]; do K=$((K+1)); done
+# The step prompt goes once. The only exception: every earlier attempt was cut
+# off by a usage limit, which does not count as an attempt (run_once.sh then
+# sends the same text again).
 if [ "$KIND" = "prompt" ] && [ "$K" -gt 0 ]; then
-  die "step $STEP already has $K attempt(s); retry with --nudge, or re-run the cell with --force"
+  i=0
+  while [ "$i" -lt "$K" ]; do
+    [ "$(json_get "$ADIR/attempt-$i.json" outcome)" = "interrupted_usage_limit" ] \
+      || die "step $STEP already has $K attempt(s); retry with --nudge, or re-run the cell with --force"
+    i=$((i+1))
+  done
 fi
 
 # One continuous session per cell.
@@ -83,6 +94,9 @@ fi
 TRANSCRIPT="$ADIR/attempt-$K.jsonl"
 STDERR_FILE="$ADIR/attempt-$K.stderr"
 SUMMARY="$ADIR/attempt-$K.json"
+# What this attempt sends, kept with it: its kind, and the exact text.
+printf '%s\n' "$KIND" > "$ADIR/attempt-$K.kind"
+cp "$PROMPT" "$ADIR/attempt-$K.input.md"
 
 log "agent: $MODEL repeat $REPEAT step $STEP $KIND attempt $K ($SESSION_FLAG $SID)"
 T0=$(date +%s)

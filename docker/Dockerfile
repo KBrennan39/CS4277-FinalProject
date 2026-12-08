@@ -15,17 +15,22 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-RUN useradd --create-home --uid 10001 app
+# Everything the generated app chose (its requirements.txt) is installed as the
+# unprivileged app user, into a virtualenv that user owns: package install
+# scripts never run as root. Only these two root steps come from us.
+RUN useradd --create-home --uid 10001 app \
+ && python -m venv /opt/venv \
+ && mkdir /app \
+ && chown -R app:app /opt/venv /app
+ENV PATH=/opt/venv/bin:$PATH
 
+USER app
 WORKDIR /app
 
-COPY requirements.txt .
+COPY --chown=app:app requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY --chown=app:app . .
-RUN chown app:app /app
-
-USER app
 
 EXPOSE 5000
 
