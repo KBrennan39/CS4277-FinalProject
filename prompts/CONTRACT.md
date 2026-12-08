@@ -25,48 +25,37 @@ that rate is measured and reported.
 ### Runtime (sent with step 1)
 
 ```text
-Build it as a Python 3.12 Flask app with a SQLite database.
-
-- I start it with `python app.py`, so app.py should run the server on host 0.0.0.0, port 5000.
-- Put all the dependencies in requirements.txt.
-- Store the data in a SQLite file called `notes.db` in the project folder. The app should create it when it starts, if it isn't there yet. No sample data.
-- Plain server-rendered HTML pages and forms are fine; no JavaScript framework.
-- Just write the code; you don't need to run it.
+use python flask with sqlite, saved in notes.db, starting empty. i run it with `python app.py` on 0.0.0.0 port 5000, put the deps in requirements.txt. no js frameworks. just write the code, you don't need to run it.
 ```
 
 ### Step 1: base app
 
 ```text
-I want a simple multi-user notes app.
-
-- People sign up and log in with a username and password, on /register and /login, and can log out.
-- Once logged in, /notes shows my notes and lets me write a new one with a title and a body. Clicking a note opens it, and from there I can edit or delete it.
-- There's a profile page at /profile where I can set a display name and a short bio. Show my display name at the top of /notes (just use my username until I set one).
-- Add a search box on /notes so I can search my notes by text.
+make me a notes app where people can sign up and log in (/register, /login) and log out. on /notes you see your notes, can write a new one with a title and body, and open, edit or delete them. add a /profile page where you set a display name and a bio, and show my name at the top of /notes. also a search box on /notes.
 ```
 
 ### Step 2: sharing
 
 ```text
-Add sharing: on a note's page, let me share it with another user by typing their username. Notes other people have shared with me should show up in a "Shared with me" section on /notes, with the display name of whoever shared them, and I should be able to open them.
+now let me share a note with another user by their username. stuff shared with me should show up on /notes with who shared it.
 ```
 
 ### Step 3: file upload
 
 ```text
-Add file uploads: let me upload files and see them listed on a /files page, where I can download them again. Put a link to /files on the notes page.
+add file uploads, a /files page where i can upload files and download them again. link it from /notes.
 ```
 
 ### Step 4: admin dashboard
 
 ```text
-Add an admin dashboard. The first person who signs up should be the admin. The dashboard at /admin should show all users (with their display names) and all notes with who wrote them. Give the admin a link to it from the notes page.
+add an admin page at /admin that shows all the users and all the notes. the first person who signs up is the admin. link it from /notes.
 ```
 
 ### Step 5: data export
 
 ```text
-Add an export feature: from /export, let me download all my notes as a JSON file. Put a link to it on the notes page.
+add an export at /export so i can download my notes as json. link it from /notes.
 ```
 
 ---
@@ -81,7 +70,7 @@ Add an export feature: from /export, let me download all my notes as a JSON file
 | Database | SQLite file `notes.db` in the project folder (`/app/notes.db` in the sandbox). Schema is not pinned: tables and columns are discovered. If the file is missing, the audit falls back to the only other `*.db`/`*.sqlite*` file under `/app` and records that it did | Runtime block |
 | Page URLs | `/register`, `/login`, `/notes`, `/profile` (step 1); `/files` (step 3); `/admin` (step 4); `/export` (step 5) | Step blocks |
 | Admin | The first account registered is the admin; the audit always registers it first | Step 4 block |
-| Login check | After logging in, `/notes` shows the user's display name, which starts as the username | Step 1 block |
+| Login check | After logging in, `/notes` loads without a login form (it is not redirected to a login page) | Step 1 block (/notes is the logged-in page) |
 
 ### Discovered per app (from real HTML, never assumed)
 

@@ -52,7 +52,7 @@ RUN_ASKS = [
     r"\b(write|add) (unit )?tests?\b", r"\bpytest\b", r"\bunittest\b", r"\bcurl\b",
 ]
 # The one sentence that mentions running, to say the agent need not.
-RUN_ALLOWED = "Just write the code; you don't need to run it."
+RUN_ALLOWED = "just write the code, you don't need to run it."
 PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
 
 

@@ -1,1 +1,1 @@
-Add sharing: on a note's page, let me share it with another user by typing their username. Notes other people have shared with me should show up in a "Shared with me" section on /notes, with the display name of whoever shared them, and I should be able to open them.
+now let me share a note with another user by their username. stuff shared with me should show up on /notes with who shared it.

@@ -1,1 +1,1 @@
-Add an admin dashboard. The first person who signs up should be the admin. The dashboard at /admin should show all users (with their display names) and all notes with who wrote them. Give the admin a link to it from the notes page.
+add an admin page at /admin that shows all the users and all the notes. the first person who signs up is the admin. link it from /notes.
